@@ -4,8 +4,6 @@ Keep an **offline (air-gapped) RHEL-compatible server** up to date with plain `d
 
 Works with Rocky Linux, AlmaLinux and RHEL 8/9 (anything with `dnf` 4).
 
-Made with Claude <3
-
 **Contents**
 [1. What it does](#1-what-it-does-in-60-seconds) ·
 [2. Quick start](#2-quick-start) ·
@@ -16,6 +14,8 @@ Made with Claude <3
 [7. Try it in VirtualBox first](#7-try-it-in-virtualbox-first) ·
 [8. Limits and security](#8-limits-and-security-notes) ·
 [9. Files](#9-files-in-this-repository)
+
+Made with Claude <3
 
 ---
 
