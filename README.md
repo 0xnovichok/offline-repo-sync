@@ -65,7 +65,7 @@ Why this is robust:
 
 ```bash
 # online server
-git clone https://github.com/<your-account>/offline-repo-sync.git /opt/offline-repo-sync
+git clone https://github.com/0xnovichok/offline-repo-sync.git /opt/offline-repo-sync
 cp -r /opt/offline-repo-sync /share/            # hand a copy to the offline server via the share
 
 # offline server
