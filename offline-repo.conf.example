@@ -1,0 +1,58 @@
+# offline-repo.conf - configuration for online-sync.sh and offline-import.sh
+#
+# Copy this file to /etc/offline-repo.conf on BOTH servers and adapt it.
+# (Use another path by setting OFFLINE_REPO_CONF=/path/to/file before running a script.)
+#
+# Every value shown here is the default. You only need to keep the lines you change.
+
+# ---------------------------------------------------------------------------
+# Used on BOTH servers - must be identical on both sides
+# ---------------------------------------------------------------------------
+
+# Repo IDs to mirror, separated by spaces.
+# Find them on the ONLINE server with:  dnf repolist
+#   Rocky / AlmaLinux 8 and 9 : baseos appstream   (add: extras crb ...)
+#   RHEL 8                    : rhel-8-for-x86_64-baseos-rpms rhel-8-for-x86_64-appstream-rpms
+# The same names become directory names below LOCAL_REPO_DIR on the offline server.
+REPOS="baseos"
+
+# Mount point of the shared folder, and a marker file that must exist inside it.
+# The marker protects you from writing into an EMPTY local directory when the share
+# is not mounted. Create it once, with the share mounted:  touch /share/.mounted
+SHARE_DIR="/share"
+SHARE_MARKER=".mounted"
+
+# Working directory on the share where delta and inventory are exchanged.
+EXCHANGE_DIR="/share/offline-repo"
+
+# ---------------------------------------------------------------------------
+# ONLINE server only (the one with internet access)
+# ---------------------------------------------------------------------------
+
+# Where the full mirror is kept. It never leaves this server. Use a persistent
+# disk (not /tmp) with enough space for all repos in REPOS.
+MIRROR_DIR="/srv/mirror"
+
+# Options for "dnf reposync".
+#   --newest-only      keep only the newest version of every package (much smaller)
+#   --download-metadata copy the repo metadata as it is (needed, incl. module info)
+#   --delete           remove packages from the mirror that no longer exist upstream
+# Remove --newest-only if you need all versions (e.g. AppStream module streams).
+REPOSYNC_OPTS="--newest-only --download-metadata --delete"
+
+# Lock file, prevents two runs at the same time.
+LOCK_FILE="/var/lock/offline-repo-online.lock"
+
+# ---------------------------------------------------------------------------
+# OFFLINE server only (no internet access)
+# ---------------------------------------------------------------------------
+
+# Where the local repository lives. One sub-directory per repo ID is created here.
+LOCAL_REPO_DIR="/var/local-repo"
+
+# Repo IDs in /etc/yum.repos.d/local.repo are LOCAL_REPO_PREFIX + repo ID,
+# e.g. "local-baseos". Must match the section names in local.repo.
+LOCAL_REPO_PREFIX="local-"
+
+# Lock file for the import script (offline server).
+OFFLINE_LOCK_FILE="/var/lock/offline-repo-offline.lock"

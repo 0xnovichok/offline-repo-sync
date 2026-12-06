@@ -1,0 +1,30 @@
+# /etc/yum.repos.d/local.repo  (OFFLINE server)
+#
+# - Section names must be LOCAL_REPO_PREFIX + repo ID from offline-repo.conf
+#   (default prefix "local-", so "baseos" becomes [local-baseos]).
+# - baseurl must point to LOCAL_REPO_DIR/<repo ID>/ (default /var/local-repo/<repo ID>/).
+# - Move all other .repo files away, otherwise dnf tries to reach the internet:
+#     mkdir -p /root/repos.bak && mv /etc/yum.repos.d/*.repo /root/repos.bak/
+#   (then put this file back into /etc/yum.repos.d/)
+
+[local-baseos]
+name=Local BaseOS
+baseurl=file:///var/local-repo/baseos/
+enabled=1
+# Test setups: gpgcheck=0 is fine.
+# Production: use gpgcheck=1 and the vendor key (look in /etc/pki/rpm-gpg/):
+#   Rocky 8     RPM-GPG-KEY-rockyofficial
+#   Rocky 9     RPM-GPG-KEY-Rocky-9
+#   Alma 8      RPM-GPG-KEY-AlmaLinux
+#   Alma 9      RPM-GPG-KEY-AlmaLinux-9
+#   RHEL        RPM-GPG-KEY-redhat-release
+gpgcheck=0
+#gpgcheck=1
+#gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-rockyofficial
+
+# Only if "appstream" is also in REPOS (about 12 GB one-time baseline for Rocky 8):
+#[local-appstream]
+#name=Local AppStream
+#baseurl=file:///var/local-repo/appstream/
+#enabled=1
+#gpgcheck=0

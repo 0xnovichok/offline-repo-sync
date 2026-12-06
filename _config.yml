@@ -1,0 +1,3 @@
+title: offline-repo-sync
+description: Keep an air-gapped RHEL-compatible server up to date with dnf over a shared folder, shipping only what is new
+theme: jekyll-theme-minimal
