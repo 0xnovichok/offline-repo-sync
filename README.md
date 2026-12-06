@@ -19,7 +19,7 @@ Made with Claude <3
 
 ---
 
-## 1. What it does (in 60 seconds)
+## 1. What it does
 
 **The problem.** The offline server has no internet, so updates have to be carried over. A common first attempt is "copy every RPM that changed in the last 24 hours". It breaks the first time a run is skipped or a copy fails: the repository metadata then lists packages that are not on disk, and `dnf` stops with `Cannot download ... All mirrors were tried`.
 
