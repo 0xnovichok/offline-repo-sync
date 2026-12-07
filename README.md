@@ -15,11 +15,9 @@ Works with Rocky Linux, AlmaLinux and RHEL 8/9 (anything with `dnf` 4).
 [8. Limits and security](#8-limits-and-security-notes) ·
 [9. Files](#9-files-in-this-repository)
 
-Made with Claude <3
-
 ---
 
-## 1. What it does
+## 1. What it does (in 60 seconds)
 
 **The problem.** The offline server has no internet, so updates have to be carried over. A common first attempt is "copy every RPM that changed in the last 24 hours". It breaks the first time a run is skipped or a copy fails: the repository metadata then lists packages that are not on disk, and `dnf` stops with `Cannot download ... All mirrors were tried`.
 
@@ -51,7 +49,7 @@ Why this is robust:
 | Where | What |
 |---|---|
 | Both servers | Rocky / AlmaLinux / RHEL 8 or 9, `root`, `rsync`, a shared folder mounted on both that both can **write** to (NFS, CIFS, VirtualBox shared folder, ...) |
-| Online server | internet access, `dnf-plugins-core` (provides `dnf reposync`), disk space for the full mirror |
+| Online server | internet access (or an existing mirror), `dnf-plugins-core` (provides `dnf reposync`, only if this repo does the download), disk space for the full mirror |
 | Offline server | disk space for the local repository |
 
 ---
@@ -65,7 +63,7 @@ Why this is robust:
 
 ```bash
 # online server
-git clone https://github.com/0xnovichok/offline-repo-sync.git /opt/offline-repo-sync
+git clone https://github.com/<your-account>/offline-repo-sync.git /opt/offline-repo-sync
 cp -r /opt/offline-repo-sync /share/            # hand a copy to the offline server via the share
 
 # offline server
@@ -84,6 +82,8 @@ dnf install -y rsync dnf-plugins-core
 dnf repolist                                    # note the repo IDs, e.g. baseos / appstream
 touch /share/.mounted                           # marker file, only with the share mounted!
 ```
+
+> Already have a mirror that another job keeps up to date? Set `MIRROR_UPDATE="external"`, see [3.3](#33-existing-mirror-with-several-folders).
 
 ### C. Offline server, one-time preparation
 
@@ -128,15 +128,16 @@ All settings live in **one file**, `/etc/offline-repo.conf`, used by both script
 
 | Setting | Default | Meaning | Used on |
 |---|---|---|---|
-| `REPOS` | `baseos` | Repo IDs to mirror, space separated. See `dnf repolist` on the online server. **Same on both servers.** | both |
+| `REPOS` | `baseos` | What to ship, space separated. Repo IDs (`dnf repolist`) with `MIRROR_UPDATE="builtin"`, or folders relative to `MIRROR_DIR` with `"external"`, e.g. `epel rhel/baseos`. Each must directly contain `repodata/`. **Same on both servers.** | both |
 | `SHARE_DIR` | `/share` | Mount point of the shared folder | both |
 | `SHARE_MARKER` | `.mounted` | File that must exist inside `SHARE_DIR`. Protects against writing into an unmounted (empty) directory | both |
 | `EXCHANGE_DIR` | `/share/offline-repo` | Working folder on the share for `delta/` and `have.txt` | both |
 | `MIRROR_DIR` | `/srv/mirror` | Full mirror. Stays on the online server. Use a persistent disk, not `/tmp` | online |
-| `REPOSYNC_OPTS` | `--newest-only --download-metadata --delete` | Options for `dnf reposync` | online |
+| `MIRROR_UPDATE` | `builtin` | `builtin`: the script runs `dnf reposync` itself. `external`: another job already maintains the mirror, the script only reads it | online |
+| `REPOSYNC_OPTS` | `--newest-only --download-metadata --delete` | Options for `dnf reposync` (only with `builtin`) | online |
 | `LOCK_FILE` | `/var/lock/offline-repo-online.lock` | Prevents two parallel runs | online |
 | `LOCAL_REPO_DIR` | `/var/local-repo` | Local repository, one sub-directory per repo ID | offline |
-| `LOCAL_REPO_PREFIX` | `local-` | Prefix of the repo IDs in `local.repo` (`local-baseos`) | offline |
+| `LOCAL_REPO_PREFIX` | `local-` | Prefix of the repo IDs in `local.repo`: prefix + `REPOS` entry with `/` replaced by `-` (`local-baseos`, `local-rhel-baseos`) | offline |
 | `OFFLINE_LOCK_FILE` | `/var/lock/offline-repo-offline.lock` | Prevents two parallel runs | offline |
 
 ### 3.2 "I want to ..."
@@ -147,6 +148,8 @@ All settings live in **one file**, `/etc/offline-repo.conf`, used by both script
 | Use **RHEL** | `REPOS="rhel-8-for-x86_64-baseos-rpms rhel-8-for-x86_64-appstream-rpms"` (the online server needs a valid subscription). Section names in `local.repo` become `local-` plus these IDs |
 | Also update **AppStream** packages | Add `appstream` to `REPOS` on **both** servers and add the `[local-appstream]` section to `local.repo`. One-time baseline of about 12 GB |
 | Use a **different share path** | `SHARE_DIR`, `EXCHANGE_DIR`, and create the marker: `touch <SHARE_DIR>/.mounted` |
+| I **already have a mirror** kept by another job (cron) | `MIRROR_UPDATE="external"`, `MIRROR_DIR` = its top folder, `REPOS` = the repo folders. See [3.3](#33-existing-mirror-with-several-folders) |
+| My mirror has **several folders** (`epel`, `rhel/...`) | List each repo folder in `REPOS` as a path relative to `MIRROR_DIR` |
 | Keep the mirror on **another disk** | `MIRROR_DIR` |
 | Put the local repo **somewhere else** | `LOCAL_REPO_DIR` **and** `baseurl` in `local.repo` |
 | Keep **all versions**, not only the newest | Remove `--newest-only` from `REPOSYNC_OPTS` (needed if you depend on AppStream module streams) |
@@ -156,6 +159,56 @@ All settings live in **one file**, `/etc/offline-repo.conf`, used by both script
 | Rename the repo IDs in `local.repo` | Change `LOCAL_REPO_PREFIX` to match the section names |
 
 Both scripts must see the **same `REPOS`** and the **same `EXCHANGE_DIR` content**.
+
+### 3.3 Existing mirror with several folders
+
+If a job of your own already keeps the mirror up to date (for example a daily `reposync` cron job), let it do that and only tell this tool where the mirror is: `MIRROR_UPDATE="external"`. The script then only **reads** the mirror and never changes or deletes anything in it.
+
+Example layout (the names below `rhel/` are only an example):
+
+```
+/data/repos/8/
+├── epel/                                   has repodata/ directly inside  ->  REPOS entry: epel
+└── rhel/
+    ├── rhel-8-for-x86_64-baseos-rpms/      has repodata/                  ->  rhel/rhel-8-for-x86_64-baseos-rpms
+    └── rhel-8-for-x86_64-appstream-rpms/   has repodata/                  ->  rhel/rhel-8-for-x86_64-appstream-rpms
+```
+
+**The rule:** a `REPOS` entry is a folder that *directly* contains `repodata/`. A group folder such as `rhel/`, which only holds other repositories, is not a repository: list its sub-folders instead. To find them:
+
+```bash
+find /data/repos/8 -maxdepth 4 -type d -name repodata
+```
+
+Every result, without the trailing `/repodata` and without the `/data/repos/8/` prefix, is one `REPOS` entry. Configuration (**same `MIRROR_UPDATE`/`REPOS` meaning on both servers**):
+
+```bash
+# online server: /etc/offline-repo.conf
+MIRROR_UPDATE="external"
+MIRROR_DIR="/data/repos/8"
+REPOS="epel rhel/rhel-8-for-x86_64-baseos-rpms rhel/rhel-8-for-x86_64-appstream-rpms"
+```
+
+On the offline server the same structure is created below `LOCAL_REPO_DIR` (`/var/local-repo/epel`, `/var/local-repo/rhel/...`). Repo IDs cannot contain `/`, so it becomes `-`:
+
+| `REPOS` entry | `baseurl` in `local.repo` | Repo ID (section name) |
+|---|---|---|
+| `epel` | `file:///var/local-repo/epel/` | `local-epel` |
+| `rhel/rhel-8-for-x86_64-baseos-rpms` | `file:///var/local-repo/rhel/rhel-8-for-x86_64-baseos-rpms/` | `local-rhel-rhel-8-for-x86_64-baseos-rpms` |
+
+**When a new folder appears in the mirror later**, nothing is shipped automatically. That is deliberate, so you are never surprised by a transfer of tens of gigabytes. To include it:
+
+1. Add it to `REPOS` in the config of **both** servers.
+2. Add a section for it to `local.repo` on the offline server.
+3. Run `DRYRUN=1 online-sync.sh` and look at the size, then run a normal cycle.
+
+Folders that are not listed in `REPOS` are ignored.
+
+**Good to know**
+
+- The tool ships exactly what the mirror contains. If your job keeps all versions of every package (no `--newest-only`), the first delta contains all of them. `DRYRUN=1` shows the size before anything is written.
+- Every folder needs `repodata/` that matches its RPMs (created by `dnf reposync --download-metadata` or by `createrepo_c`).
+- Never run `online-sync.sh` while your mirror job is still writing. Chain them, see [4.3](#43-automating-it-optional).
 
 ---
 
@@ -175,7 +228,7 @@ About five minutes of work per update cycle. Typical rhythm: weekly or monthly.
 
 Rules of thumb:
 
-- Run the online script **only after** the previous delta was imported. It refuses otherwise.
+- Run the online script **only after** the previous delta was imported. Otherwise it does nothing and ends with exit code 3.
 - **Never run `dnf upgrade` when step 3 ended with an error** (exit code 2). Fix it first, see [section 5](#5-messages-and-what-to-do-about-them).
 - Running `offline-import.sh` without a waiting delta is harmless: it only refreshes the inventory and runs the check.
 
@@ -205,7 +258,16 @@ Offline server:
 
 ### 4.3 Automating it (optional)
 
-Both scripts are cron-friendly: they print one line per step, log with timestamps and use exit codes (0 = ok, 1 = error, 2 = repository inconsistent).
+Both scripts are cron-friendly: they print one line per step, log with timestamps and use exit codes: 0 = ok, 1 = error, 2 = repository inconsistent (offline script), 3 = skipped because a delta is still waiting (online script).
+
+**If another job already maintains your mirror** (`MIRROR_UPDATE="external"`), run the sync **after** that job, never in parallel. Chain them in one cron line so the sync only starts when the mirror job succeeded:
+
+```bash
+# online server, /etc/cron.d/...   (the parentheses send both outputs to the log)
+0 2 * * *  root  ( /path/to/your-mirror-job.sh && /opt/offline-repo-sync/online-sync.sh ) >> /var/log/offline-repo-sync.log 2>&1
+```
+
+If this runs daily but the offline server imports weekly, the sync ends with `WARNING: previous delta not imported yet ... nothing done` (exit code 3) on most days. That is normal, not an error.
 
 ```bash
 # online server: /etc/cron.d/offline-repo-sync
@@ -238,12 +300,15 @@ Every message starts with a timestamp and a level: `INFO`, `WARNING`, `ERROR` or
 | `ERROR: must be run as root` | Started as a normal user | Use `sudo` or root |
 | `ERROR: config file not found: ...` | No `/etc/offline-repo.conf` | `cp offline-repo.conf.example /etc/offline-repo.conf` |
 | `ERROR: required command missing: X` | Tool not installed | `dnf install -y rsync` (or the named tool) |
-| `ERROR: dnf reposync is not available` | Plugin missing | `dnf install -y dnf-plugins-core` |
+| `ERROR: dnf reposync is not available` | Plugin missing (only with `builtin`) | `dnf install -y dnf-plugins-core` |
+| `ERROR: MIRROR_UPDATE must be 'builtin' or 'external'` | Typo in the config | Fix `MIRROR_UPDATE` |
+| `ERROR: MIRROR_UPDATE=builtin needs plain repo IDs, but 'X' is a path` | `REPOS` contains folder paths but the script is set to download itself | For an existing mirror set `MIRROR_UPDATE="external"`, otherwise use repo IDs |
+| `INFO: MIRROR_UPDATE=external, using the existing mirror ... (not downloading)` | Informational | |
 | `ERROR: another online-sync.sh run is still active` | Previous run (or cron) still working | Wait, check with `ps aux` for `reposync` |
 | `ERROR: share not mounted: .../.mounted not found` | Share is not mounted, or the marker was never created | Mount the share. Once, with the share mounted: `touch /share/.mounted` |
-| `ERROR: previous delta not imported yet` | `delta/` or `delta.importing/` still exists on the share | Run `offline-import.sh` on the offline server. If it was imported long ago and the folder is stale, delete it. See also [4.4](#44-if-your-share-is-replicated-slowly) |
+| `WARNING: previous delta not imported yet ..., nothing done` (exit code 3) | `delta/` or `delta.importing/` still exists on the share. Nothing was changed | Normal while the offline server has not imported yet. Run `offline-import.sh` there. If it was imported long ago and the folder is stale, delete it. See also [4.4](#44-if-your-share-is-replicated-slowly) |
 | `ERROR: reposync failed for repo 'X'` | Download failed | Look at the `dnf` error above it, see [5.4](#54-dnf-reposync-on-the-online-server). Check the repo ID with `dnf repolist` |
-| `ERROR: no metadata for repo 'X' ... after reposync` | Repo ID wrong or repo empty | `dnf repolist`, fix `REPOS` |
+| `ERROR: no repository metadata in <dir>/repodata` | The `REPOS` entry is not a repository folder: wrong name, a group folder, or the mirror job has not finished | Find the right folders with `find <MIRROR_DIR> -maxdepth 4 -type d -name repodata`, see [3.3](#33-existing-mirror-with-several-folders) |
 | `WARNING: ... have.txt not found, assuming the offline server has nothing yet` | No inventory on the share | Normal on the very first run. Otherwise `offline-import.sh` was never run, or the share lost the file. Use `DRYRUN=1` first: **everything** would be shipped |
 | `INFO: to ship: N RPMs, X GB` | The size of the delta | If it is much bigger than expected see [5.6](#56-common-situations) |
 | `INFO: dry run, nothing written to the share` | `DRYRUN=1` was set | Run again without it |
@@ -355,7 +420,7 @@ Offline: empty `LOCAL_REPO_DIR/<repo>` and delete `have.txt`. Online: nothing ne
 
 - No time windows anywhere.
 - The marker file stops both scripts from working in an unmounted share.
-- The online script refuses to start while a delta is waiting, so a delta is never overwritten while it is being imported.
+- The online script does nothing (exit code 3) while a delta is waiting, so a delta is never overwritten while it is being imported.
 - Atomic renames: the other side never sees a half-written delta or inventory.
 - Checksums protect against corruption on the way (several copy hops, flaky share).
 - Lock files prevent parallel runs.
