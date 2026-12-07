@@ -9,11 +9,17 @@
 # Used on BOTH servers - must be identical on both sides
 # ---------------------------------------------------------------------------
 
-# Repo IDs to mirror, separated by spaces.
-# Find them on the ONLINE server with:  dnf repolist
+# What to ship, separated by spaces. Every entry must be a folder that DIRECTLY contains
+# a "repodata" directory. The same relative paths are created below LOCAL_REPO_DIR on the
+# offline server.
+#
+# MIRROR_UPDATE="builtin": plain repo IDs, find them on the ONLINE server with: dnf repolist
 #   Rocky / AlmaLinux 8 and 9 : baseos appstream   (add: extras crb ...)
 #   RHEL 8                    : rhel-8-for-x86_64-baseos-rpms rhel-8-for-x86_64-appstream-rpms
-# The same names become directory names below LOCAL_REPO_DIR on the offline server.
+#
+# MIRROR_UPDATE="external": paths relative to MIRROR_DIR, sub-folders allowed, e.g.
+#   REPOS="epel rhel/rhel-8-for-x86_64-baseos-rpms"
+#   Find the repo folders with:  find <MIRROR_DIR> -maxdepth 4 -type d -name repodata
 REPOS="baseos"
 
 # Mount point of the shared folder, and a marker file that must exist inside it.
@@ -33,7 +39,14 @@ EXCHANGE_DIR="/share/offline-repo"
 # disk (not /tmp) with enough space for all repos in REPOS.
 MIRROR_DIR="/srv/mirror"
 
-# Options for "dnf reposync".
+# Who keeps the mirror up to date?
+#   builtin  : online-sync.sh runs "dnf reposync" itself (REPOS = plain repo IDs)
+#   external : another job (e.g. an existing daily cron job) maintains the mirror.
+#              online-sync.sh only READS it and never changes or deletes anything there.
+#              Run it AFTER that job has finished, never at the same time.
+MIRROR_UPDATE="builtin"
+
+# Options for "dnf reposync" (only used with MIRROR_UPDATE="builtin").
 #   --newest-only      keep only the newest version of every package (much smaller)
 #   --download-metadata copy the repo metadata as it is (needed, incl. module info)
 #   --delete           remove packages from the mirror that no longer exist upstream
@@ -50,8 +63,9 @@ LOCK_FILE="/var/lock/offline-repo-online.lock"
 # Where the local repository lives. One sub-directory per repo ID is created here.
 LOCAL_REPO_DIR="/var/local-repo"
 
-# Repo IDs in /etc/yum.repos.d/local.repo are LOCAL_REPO_PREFIX + repo ID,
-# e.g. "local-baseos". Must match the section names in local.repo.
+# Repo IDs in /etc/yum.repos.d/local.repo are LOCAL_REPO_PREFIX + the REPOS entry with
+# "/" replaced by "-", e.g. "baseos" -> "local-baseos", "rhel/baseos" -> "local-rhel-baseos".
+# Must match the section names in local.repo.
 LOCAL_REPO_PREFIX="local-"
 
 # Lock file for the import script (offline server).
