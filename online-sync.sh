@@ -2,16 +2,16 @@
 #
 # online-sync.sh - runs on the ONLINE server (the one with internet access)
 #
-#   1. refreshes the full mirror (dnf reposync)
+#   1. refreshes the full mirror (dnf reposync), or uses a mirror that another job
+#      already maintains (MIRROR_UPDATE="external")
 #   2. compares it with the inventory (have.txt) written by the OFFLINE server
 #   3. publishes only the missing RPMs + the repo metadata as "delta" on the share
 #
 # Usage:
 #   ./online-sync.sh              normal run
-#   DRYRUN=1 ./online-sync.sh     download the mirror, show what would be shipped,
-#                                 write nothing to the share
+#   DRYRUN=1 ./online-sync.sh     show what would be shipped, write nothing to the share
 #
-# Exit codes: 0 = ok, 1 = error
+# Exit codes: 0 = ok, 1 = error, 3 = skipped because a delta is still waiting on the share
 #
 # Configuration: /etc/offline-repo.conf (see offline-repo.conf.example)
 
@@ -24,6 +24,7 @@ SHARE_DIR="/share"
 SHARE_MARKER=".mounted"
 EXCHANGE_DIR="/share/offline-repo"
 MIRROR_DIR="/srv/mirror"
+MIRROR_UPDATE="builtin"          # builtin = this script runs dnf reposync, external = mirror is maintained elsewhere
 REPOSYNC_OPTS="--newest-only --download-metadata --delete"
 LOCK_FILE="/var/lock/offline-repo-online.lock"
 # ----------------------------------------------------------------------------
@@ -38,10 +39,21 @@ die() { log "ERROR: $*"; exit 1; }
 # shellcheck disable=SC1090
 . "$CONF"
 
-for c in dnf rsync sha256sum flock; do
+case "$MIRROR_UPDATE" in
+  builtin|external) ;;
+  *) die "MIRROR_UPDATE must be 'builtin' or 'external' (is '$MIRROR_UPDATE')" ;;
+esac
+
+for c in rsync sha256sum flock; do
   command -v "$c" >/dev/null 2>&1 || die "required command missing: $c"
 done
-dnf reposync --help >/dev/null 2>&1 || die "dnf reposync is not available (install dnf-plugins-core)"
+if [ "$MIRROR_UPDATE" = builtin ]; then
+  for r in $REPOS; do
+    case "$r" in */*) die "MIRROR_UPDATE=builtin needs plain repo IDs, but '$r' is a path (use MIRROR_UPDATE=external for existing mirrors)" ;; esac
+  done
+  command -v dnf >/dev/null 2>&1 || die "required command missing: dnf"
+  dnf reposync --help >/dev/null 2>&1 || die "dnf reposync is not available (install dnf-plugins-core)"
+fi
 
 exec 9>"$LOCK_FILE" || die "cannot create lock file $LOCK_FILE"
 flock -n 9 || die "another online-sync.sh run is still active"
@@ -50,19 +62,26 @@ flock -n 9 || die "another online-sync.sh run is still active"
 mkdir -p "$MIRROR_DIR" "$EXCHANGE_DIR"
 
 if [ -e "$EXCHANGE_DIR/delta" ] || [ -e "$EXCHANGE_DIR/delta.importing" ]; then
-  die "previous delta not imported yet ($EXCHANGE_DIR/delta*). Run offline-import.sh on the offline server first."
+  log "WARNING: previous delta not imported yet ($EXCHANGE_DIR/delta*), nothing done. Run offline-import.sh on the offline server first."
+  exit 3
 fi
 
 WORK="$(mktemp -d /tmp/offline-repo.XXXXXX)"
 trap 'rm -rf "$WORK"' EXIT
 
 # 1. refresh the full mirror (stays on this server, never travels) ------------
+if [ "$MIRROR_UPDATE" = builtin ]; then
+  for r in $REPOS; do
+    log "INFO: syncing repo $r"
+    # shellcheck disable=SC2086
+    dnf reposync --repoid="$r" --download-path="$MIRROR_DIR" $REPOSYNC_OPTS \
+      || die "reposync failed for repo '$r' (check internet access, proxy and the repo ID with: dnf repolist)"
+  done
+else
+  log "INFO: MIRROR_UPDATE=external, using the existing mirror in $MIRROR_DIR (not downloading)"
+fi
 for r in $REPOS; do
-  log "INFO: syncing repo $r"
-  # shellcheck disable=SC2086
-  dnf reposync --repoid="$r" --download-path="$MIRROR_DIR" $REPOSYNC_OPTS \
-    || die "reposync failed for repo '$r' (check internet access, proxy and the repo ID with: dnf repolist)"
-  [ -d "$MIRROR_DIR/$r/repodata" ] || die "no metadata for repo '$r' in $MIRROR_DIR/$r after reposync"
+  [ -d "$MIRROR_DIR/$r/repodata" ] || die "no repository metadata in $MIRROR_DIR/$r/repodata (REPOS must list directories that directly contain repodata/, find them with: find $MIRROR_DIR -maxdepth 4 -type d -name repodata)"
 done
 
 # 2. delta = mirror - inventory of the offline server -------------------------
